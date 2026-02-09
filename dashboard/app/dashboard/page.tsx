@@ -36,6 +36,7 @@ export default function Dashboard() {
     lastActivity: 'Never'
   });
   const [isLive, setIsLive] = useState(true);
+  const [filter, setFilter] = useState('all');
 
   const fetchLogs = async () => {
     try {
@@ -108,6 +109,26 @@ export default function Dashboard() {
     return () => clearInterval(interval);
   }, []);
 
+  useEffect(() => {
+    const handleKeyPress = (e: KeyboardEvent) => {
+      if (e.key === 'c' && e.metaKey) {
+        clearLogs();
+      }
+      if (e.key === 'e' && e.metaKey) {
+        exportLogs();
+      }
+      if (e.key === 'Escape' && approvals.length > 0) {
+        handleApproval(approvals[0].id, false);
+      }
+      if (e.key === 'Enter' && approvals.length > 0 && e.metaKey) {
+        handleApproval(approvals[0].id, true);
+      }
+    };
+    
+    window.addEventListener('keydown', handleKeyPress);
+    return () => window.removeEventListener('keydown', handleKeyPress);
+  }, [approvals]);
+
   const securityScore = stats.total > 0 ? Math.max(0, 100 - (stats.blocked * 10)) : 100;
 
   return (
@@ -133,6 +154,9 @@ export default function Dashboard() {
           >
             Export Logs
           </button>
+          <div className="text-xs text-gray-500 mt-2">
+            ⌘C Clear • ⌘E Export • ESC Block • ⌘↵ Allow
+          </div>
         </div>
 
         {approvals.length > 0 && (
@@ -198,6 +222,33 @@ export default function Dashboard() {
           </div>
         </div>
 
+        <div className="flex gap-2 mb-4">
+          <button 
+            onClick={() => setFilter('all')}
+            className={`px-4 py-2 rounded text-sm font-medium ${filter === 'all' ? 'bg-blue-600' : 'bg-gray-800 hover:bg-gray-700'}`}
+          >
+            All ({logs.length})
+          </button>
+          <button 
+            onClick={() => setFilter('file')}
+            className={`px-4 py-2 rounded text-sm font-medium ${filter === 'file' ? 'bg-blue-600' : 'bg-gray-800 hover:bg-gray-700'}`}
+          >
+            Files ({stats.fileReads})
+          </button>
+          <button 
+            onClick={() => setFilter('shell')}
+            className={`px-4 py-2 rounded text-sm font-medium ${filter === 'shell' ? 'bg-purple-600' : 'bg-gray-800 hover:bg-gray-700'}`}
+          >
+            Shell ({stats.shellCommands})
+          </button>
+          <button 
+            onClick={() => setFilter('blocked')}
+            className={`px-4 py-2 rounded text-sm font-medium ${filter === 'blocked' ? 'bg-red-600' : 'bg-gray-800 hover:bg-gray-700'}`}
+          >
+            Blocked ({stats.blocked})
+          </button>
+        </div>
+
         {/* Recent Activity */}
         <div className="bg-gray-900 rounded-lg border border-gray-800 p-6">
           <h2 className="text-xl font-semibold mb-4">Recent Activity</h2>
@@ -206,7 +257,13 @@ export default function Dashboard() {
             <p className="text-gray-500">No activity logged yet...</p>
           ) : (
             <div className="space-y-3 max-h-96 overflow-y-auto">
-              {logs.map((log) => (
+              {logs.filter(log => {
+                if (filter === 'all') return true;
+                if (filter === 'file') return log.action_type === 'FILE_READ';
+                if (filter === 'shell') return log.action_type === 'SHELL_COMMAND';
+                if (filter === 'blocked') return log.details.includes('BLOCKED');
+                return true;
+              }).map((log) => (
                 <div
                   key={log.id}
                   className={`rounded p-4 border ${

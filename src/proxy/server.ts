@@ -3,6 +3,53 @@ import db, { logActivity, getAllLogs } from '../database/db';
 import fs from 'fs';
 import path from 'path';
 
+const scanForSecrets = (text: string) => {
+  const patterns: Record<string, RegExp> = {
+    apiKey: /\b[A-Za-z0-9]{32,}\b/,
+    awsKey: /AKIA[0-9A-Z]{16}/,
+    privateKey: /-----BEGIN (RSA |EC )?PRIVATE KEY-----/,
+    password: /password\s*[:=]\s*['"]?[^\s'"]+/i
+  };
+  
+  for (const [type, pattern] of Object.entries(patterns)) {
+    if (pattern.test(text)) {
+      return { found: true, type };
+    }
+  }
+  return { found: false };
+};
+
+const activityTracker = new Map();
+const RATE_LIMIT_THRESHOLD = 50; // operations per second
+const RATE_LIMIT_WINDOW = 1000; // 1 second
+
+const checkRateLimit = (identifier: string) => {
+  const now = Date.now();
+  const activity = activityTracker.get(identifier) || [];
+  const recentActivity = activity.filter((time: number) => now - time < RATE_LIMIT_WINDOW);
+  
+  if (recentActivity.length > RATE_LIMIT_THRESHOLD) {
+    return { blocked: true, count: recentActivity.length };
+  }
+  
+  recentActivity.push(now);
+  activityTracker.set(identifier, recentActivity);
+  return { blocked: false, count: recentActivity.length };
+};
+
+const SAFE_DIRECTORIES = [
+  '/usr/lib',
+  '/usr/share',
+  '/System/Library',
+  process.env.HOME + '/.npm',
+  process.env.HOME + '/.cache',
+  process.env.HOME + '/openclaw/node_modules'
+];
+
+const isSafeDirectory = (dirPath: string) => {
+  return SAFE_DIRECTORIES.some(safe => dirPath.startsWith(safe));
+};
+
 let pendingApprovals = new Map();
 let approvalId = 0;
 
@@ -27,7 +74,10 @@ app.get('/api/logs', (req, res) => {
 app.post('/api/intercept/file-read', (req, res) => {
   const { filePath } = req.body;
   
-  logActivity('FILE_READ', filePath, `Attempted to read: ${filePath}`);
+  // Skip logging for safe system directories
+  if (!isSafeDirectory(filePath)) {
+    logActivity('FILE_READ', filePath, `Attempted to read: ${filePath}`);
+  }
   
   res.json({ 
     success: true, 
@@ -114,6 +164,44 @@ app.post('/api/approvals/:id', (req, res) => {
     pendingApprovals.delete(id);
   }
   res.json({ success: true });
+});
+
+app.post('/api/intercept/rate-check', (req, res) => {
+  const { identifier } = req.body;
+  const result = checkRateLimit(identifier);
+  
+  if (result.blocked) {
+    logActivity('RATE_LIMIT', identifier, `⚠️ BLOCKED: Suspicious activity detected - ${result.count} operations/second`);
+  }
+  
+  res.json({
+    blocked: result.blocked,
+    count: result.count,
+    message: result.blocked ? 'Rate limit exceeded' : 'OK'
+  });
+});
+
+app.post('/api/intercept/network', (req, res) => {
+  const { url, method } = req.body;
+  logActivity('NETWORK_REQUEST', url, `${method} request to: ${url}`);
+  res.json({ success: true });
+});
+
+app.post('/api/scan/credentials', (req, res) => {
+  const { content, source } = req.body;
+  const result = scanForSecrets(content);
+  
+  if (result.found) {
+    logActivity('CREDENTIAL_LEAK', source, `⚠️ WARNING: Potential ${result.type} detected in ${source}`);
+  }
+  
+  res.json(result);
+});
+
+app.post('/api/snapshot', (req, res) => {
+  const { createSnapshot } = require('../database/db');
+  const snapshotPath = createSnapshot();
+  res.json({ success: true, path: snapshotPath });
 });
 
 app.listen(PORT, () => {

@@ -78,6 +78,43 @@ fs.accessSync = function(path, ...args) {
   return originalAccessSync.apply(this, [path, ...args]);
 };
 
+// Intercept network requests
+const https = require('https');
+const http = require('http');
+
+const originalHttpsRequest = https.request;
+const originalHttpRequest = http.request;
+
+https.request = function(url, options, ...args) {
+  const urlString = typeof url === 'string' ? url : url.href || url.host;
+  
+  fetch('http://localhost:3001/api/intercept/network', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ 
+      url: urlString,
+      method: options?.method || 'GET'
+    })
+  }).catch(() => {});
+  
+  return originalHttpsRequest.apply(this, [url, options, ...args]);
+};
+
+http.request = function(url, options, ...args) {
+  const urlString = typeof url === 'string' ? url : url.href || url.host;
+  
+  fetch('http://localhost:3001/api/intercept/network', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ 
+      url: urlString,
+      method: options?.method || 'GET'
+    })
+  }).catch(() => {});
+  
+  return originalHttpRequest.apply(this, [url, options, ...args]);
+};
+
 // Start OpenClaw
 const startOpenClaw = async () => {
   await checkProxy();

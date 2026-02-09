@@ -30,4 +30,19 @@ export function getAllLogs() {
   return stmt.all();
 }
 
+export function createSnapshot() {
+  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const filename = `snapshot-${timestamp}.json`;
+  const fs = require('fs');
+  const path = require('path');
+  
+  const logs = getAllLogs();
+  const snapshotPath = path.join(process.cwd(), 'snapshots', filename);
+  
+  fs.mkdirSync(path.join(process.cwd(), 'snapshots'), { recursive: true });
+  fs.writeFileSync(snapshotPath, JSON.stringify(logs, null, 2));
+  
+  return snapshotPath;
+}
+
 export default db;
